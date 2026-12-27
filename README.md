@@ -72,7 +72,21 @@ git clone https://github.com/NJjojoj/dsh-ai-assistant.git
     checkProgress: true    # R5 台账与进度对齐
     checkEvidence: true    # R10 无证据宣称验证
     allowPatterns: []      # 追加放行的正则
+    metrics: true          # 命中记录写入 JSONL
+    metricsPath: ""        # 留空 = ~/.dsh/metrics/ai-assistant.jsonl
 ```
+
+### 命中指标（warn 阶段攒误报率数据）
+
+每次命中会追加一行 JSONL 到指标文件：时间、mode、轮号、命中 key、命中的原始片段（截断 160 字）、该轮工具数、是否触发纠正。落盘 fail-open：写不进去不影响复查主流程。
+
+攒两周数据后用一行命令看汇总（按 key 出命中次数、按 mode 出分布）：
+
+```bash
+node -e "import('./src/metrics.js').then(m=>console.log(m.summarize(require('fs').readFileSync(process.env.HOME+'/.dsh/metrics/ai-assistant.jsonl','utf8'))))"
+```
+
+判读标准：某个 key 的命中大多是误报（看 snippet 原文）就先在 patch 层关掉对应 `checkDx` 或加 `allowPatterns`；整体误报率 <2% 再考虑切 `enforce`。
 
 ### 三档模式
 
