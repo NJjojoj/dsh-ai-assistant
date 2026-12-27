@@ -19,7 +19,7 @@
 
 import { mkdir, appendFile, stat, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { hitLine, rotatedPath, shouldRotate, METRICS_MAX_BYTES_DEFAULT } from './metrics.js';
+import { hitLine, rotatedPath, shouldRotate, normalizeMaxBytes } from './metrics.js';
 
 /**
  * 建 metrics sink：每次命中追加一行 JSONL，文件超限时轮转。
@@ -31,13 +31,15 @@ import { hitLine, rotatedPath, shouldRotate, METRICS_MAX_BYTES_DEFAULT } from '.
  */
 export function createMetricsSink(path, options = {}) {
   if (typeof path !== 'string' || path.length === 0) return () => {};
-  const maxBytes = Number.isFinite(Number(options.maxBytes)) && Number(options.maxBytes) > 0
-    ? Number(options.maxBytes)
-    : METRICS_MAX_BYTES_DEFAULT;
+  // 清洗交给纯函数：缺省/非法回落默认，显式 0/负数=关闭轮转（原样保留）。
+  const maxBytes = normalizeMaxBytes(options.maxBytes);
   // 目录只需建一次：缓存 mkdir 的 Promise，后续命中直接等同一个句柄。
   const ready = mkdir(dirname(path), { recursive: true }).catch(() => {
     throw new Error(`ai-assistant metrics: cannot create ${dirname(path)}`);
   });
+  // eager 挂一个空 catch：mkdir 失败且此后一次写入都没有时，避免未处理的
+  // promise rejection 在 Node ≥ 15 直接崩进程——fail-open 是硬要求。
+  ready.catch(() => {});
   // 串行化队列：每一步都等上一步落定，失败只丢当步、不断链。
   let queue = Promise.resolve();
   return (entry) => {

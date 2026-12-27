@@ -44,6 +44,23 @@ export function shouldRotate(size, maxBytes) {
 }
 
 /**
+ * 归一化轮转上限。
+ *
+ * 三种输入三种去向：
+ *   - 缺省（undefined/null/空串）→ 回落默认值；
+ *   - 显式 0 或负数 → 原样保留：这是「关闭轮转」，`shouldRotate` 对非正数恒 false；
+ *   - 其余非法值（NaN、非数字串等）→ 回落默认值。
+ *
+ * @param value - 配置传入的上限。
+ * @returns 清洗后的数字。
+ */
+export function normalizeMaxBytes(value) {
+  if (value === undefined || value === null || value === '') return METRICS_MAX_BYTES_DEFAULT;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : METRICS_MAX_BYTES_DEFAULT;
+}
+
+/**
  * 压平一段文本为一行：去换行、去首尾空白、截断。
  *
  * @param text - 原始文本。

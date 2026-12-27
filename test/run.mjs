@@ -19,7 +19,7 @@ import { RULES, renderRules } from '../src/rules.js';
 import { createTracker, installToolTracker } from '../src/tracker.js';
 import { gateStateSchema } from '../src/projection.js';
 import { clampInteger, normalizeMode } from '../src/config.js';
-import { flattenSnippet, hitLine, rotatedPath, shouldRotate, summarize, METRICS_MAX_BYTES_DEFAULT } from '../src/metrics.js';
+import { flattenSnippet, hitLine, rotatedPath, shouldRotate, summarize, normalizeMaxBytes, METRICS_MAX_BYTES_DEFAULT } from '../src/metrics.js';
 import { makeVerificationPredicate } from '../src/scan.js';
 import { installGate } from '../src/gate.js';
 import { correctionText, installReview } from '../src/review.js';
@@ -555,10 +555,14 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
   check('shouldRotate 未达上限不转', shouldRotate(999, 1_000) === false);
   check('shouldRotate maxBytes 非法不转', shouldRotate(999, 0) === false && shouldRotate(999, -1) === false && shouldRotate(999, Number.NaN) === false);
   check('shouldRotate size 未知不转', shouldRotate(Number.NaN, 1_000) === false);
+  check('normalizeMaxBytes 缺省回落默认', normalizeMaxBytes() === METRICS_MAX_BYTES_DEFAULT && normalizeMaxBytes(null) === METRICS_MAX_BYTES_DEFAULT && normalizeMaxBytes('') === METRICS_MAX_BYTES_DEFAULT);
+  check('normalizeMaxBytes 显式 0/负数保留（关闭轮转）', normalizeMaxBytes(0) === 0 && normalizeMaxBytes(-5) === -5);
+  check('normalizeMaxBytes 非法回落默认', normalizeMaxBytes('abc') === METRICS_MAX_BYTES_DEFAULT && normalizeMaxBytes(Number.NaN) === METRICS_MAX_BYTES_DEFAULT);
+  check('normalizeMaxBytes 合法值透传', normalizeMaxBytes(1000) === 1000 && normalizeMaxBytes('2000') === 2000);
   check('默认上限 1 MB', METRICS_MAX_BYTES_DEFAULT === 1_000_000);
 
   // 真实文件行为：写满一个小上限，验证滚动与旧档内容。
-  const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises');
+  const { mkdtemp, writeFile, readFile, rm, access } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const dir = await mkdtemp(join(tmpdir(), 'aimetrics-'));
@@ -589,6 +593,28 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
     const rotated2 = await readFile(`${file}.1`, 'utf8');
     check('二次轮转覆盖旧档', !rotated2.includes('old-file-content') && rotated2.includes(bigLine));
     check('二次轮转后主文件只有最新行', (await readFile(file, 'utf8')).includes('second-roll'));
+
+    // metricsMaxBytes 显式 0 = 关闭轮转：文件再大也不滚（README/schema 承诺的行为）。
+    const noRollFile = join(dir, 'noroll.jsonl');
+    await writeFile(noRollFile, `${bigLine}\n${bigLine}\n`, 'utf8');
+    const noRollSink = createMetricsSink(noRollFile, { maxBytes: 0 });
+    noRollSink({ mode: 'warn', turn: 9, hits: [{ key: 'd0' }], snippet: 'no-roll', steered: false });
+    await new Promise((r) => setTimeout(r, 120));
+    const rolledExists = await access(`${noRollFile}.1`).then(() => true, () => false);
+    check('maxBytes 0 关闭轮转：不滚出 .1', rolledExists === false);
+    check('maxBytes 0 关闭轮转：主文件照常追加', (await readFile(noRollFile, 'utf8')).includes('no-roll'));
+
+    // 目录建不了（父级是文件）：sink 静默丢指标，不抛出、不产生未处理拒绝。
+    const blocker = join(dir, 'blocker.txt');
+    await writeFile(blocker, 'x', 'utf8');
+    let unhandled = null;
+    const onUnhandled = (err) => { unhandled = err; };
+    process.on('unhandledRejection', onUnhandled);
+    const badSink = createMetricsSink(join(blocker, 'sub', 'm.jsonl'), { maxBytes: 1000 });
+    badSink({ mode: 'warn', turn: 8, hits: [{ key: 'd8' }], snippet: 'bad-dir', steered: false });
+    await new Promise((r) => setTimeout(r, 150));
+    process.off('unhandledRejection', onUnhandled);
+    check('目录建不了：fail-open 无未处理拒绝', unhandled === null);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
