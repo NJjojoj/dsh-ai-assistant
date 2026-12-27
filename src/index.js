@@ -34,7 +34,7 @@ import { installGate } from './gate.js';
 import { registerProjection } from './projection.js';
 import { correctionText, installReview } from './review.js';
 import { renderRules } from './rules.js';
-import { createTracker } from './tracker.js';
+import { createTracker, installToolTracker } from './tracker.js';
 
 /** Stable Loader identity. */
 export const name = 'ai-assistant';
@@ -103,13 +103,9 @@ export function apply(ctx, config) {
 
   // ---- 工具调用 → 跟踪器（R4 计数、R10 证据）----
   // 这条永远注册，与 mode 无关：warn 模式也要能把数据攒起来供日志判断。
-  ctx.effect(() =>
-    ctx.on('tools/pre-execute', (exec, next) => {
-      const session = exec.agent?.session;
-      if (session !== undefined) tracker.recordTool(session, exec?.name);
-      return next();
-    }),
-  );
+  // 注册在第 3 层之前，这样它的 await next() 才包含 gate 的最终决策——
+  // 被 deny 的调用没有真正执行，不计入 R4 的调用次数。
+  ctx.effect(() => installToolTracker(ctx, tracker));
 
   // ---- 第 2 层：轮次将关时复查 ----
   ctx.effect(() =>

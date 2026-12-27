@@ -16,7 +16,7 @@ import {
   textOfMessage,
 } from '../src/scan.js';
 import { RULES, renderRules } from '../src/rules.js';
-import { createTracker } from '../src/tracker.js';
+import { createTracker, installToolTracker } from '../src/tracker.js';
 import { gateStateSchema } from '../src/projection.js';
 import { clampInteger, normalizeMode } from '../src/config.js';
 import { installGate } from '../src/gate.js';
@@ -361,6 +361,32 @@ check('clampInteger 负值取 min', clampInteger(-3, 1, 1) === 1);
 check('clampInteger NaN 用兜底', clampInteger(Number.NaN, 5, 1) === 5);
 check('clampInteger Infinity 用兜底', clampInteger(Number.POSITIVE_INFINITY, 5, 1) === 5);
 check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
+
+// ---- 工具调用计数：被 deny / cancel 的调用不该计入 ----
+{
+  const t = createTracker();
+  const s = {};
+  t.observe(s, { type: 'turn/start', data: { turn: 1 } });
+  const ctx = fakeCtx();
+  installToolTracker(ctx, t);
+  const handler = ctx.handlers['tools/pre-execute'];
+  const allow = async () => ({ kind: 'allow' });
+
+  await handler({ name: 'read', agent: { session: s } }, allow);
+  check('tracker 放行的调用计入', t.toolCount(s, 1) === 1);
+
+  await handler({ name: 'present', agent: { session: s } }, async () => ({ kind: 'deny', reason: 'x' }));
+  check('tracker deny 的调用不计入', t.toolCount(s, 1) === 1);
+
+  await handler({ name: 'present', agent: { session: s } }, async () => ({ kind: 'cancel' }));
+  check('tracker cancel 的调用不计入', t.toolCount(s, 1) === 1);
+
+  await handler({ name: 'pwsh', agent: { session: s } }, allow);
+  check('tracker 放行的验证命令算证据', t.hasVerified(s, 1));
+
+  await handler({ name: 'read', agent: undefined }, allow);
+  check('tracker 无 agent 不抛错', t.toolCount(s, 1) === 2);
+}
 
 // ---- 汇总 ----
 if (failures.length === 0) {

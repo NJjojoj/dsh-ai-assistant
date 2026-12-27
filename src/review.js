@@ -49,7 +49,7 @@ export function correctionText(summary) {
  * @returns 命中项数组。
  */
 async function collectHits({ session, turn, body, options }) {
-  const { scanOptions, tracker, projectionReady, config, toolThreshold } = options;
+  const { scanOptions = {}, tracker, projectionReady, config = {}, toolThreshold = 5 } = options;
   const hits = scan(body, scanOptions);
 
   if (config.checkProgress) {

@@ -141,3 +141,26 @@ export function createTracker() {
     },
   };
 }
+
+/**
+ * 在 `tools/pre-execute` 上挂工具调用计数。
+ *
+ * 关键在 `await next()`：拿到的是**最终决策**。被 gate deny 或 cancel 的调用
+ * 并没有真正执行，不能计入 R4 的工具调用次数——否则硬闸越严，「多步任务」的
+ * 判定就越容易误报（每拦一次反而多算一次）。
+ *
+ * 这条监听器注册在第 3 层之前，这样它的 next() 才包含 gate 的决策。
+ *
+ * @param ctx - 插件上下文。
+ * @param tracker - 跟踪器实例。
+ * @returns disposer。
+ */
+export function installToolTracker(ctx, tracker) {
+  return ctx.on('tools/pre-execute', async (exec, next) => {
+    const decision = await next();
+    const blocked = decision?.kind === 'deny' || decision?.kind === 'cancel';
+    const session = exec.agent?.session;
+    if (!blocked && session !== undefined) tracker.recordTool(session, exec?.name);
+    return decision;
+  });
+}
