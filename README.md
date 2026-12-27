@@ -72,6 +72,7 @@ git clone https://github.com/NJjojoj/dsh-ai-assistant.git
     checkProgress: true    # R5 台账与进度对齐
     checkEvidence: true    # R10 无证据宣称验证
     allowPatterns: []      # 追加放行的正则
+    verificationTools: []  # 追加的验证工具名（R10 认这些工具跑过验证）
     metrics: true          # 命中记录写入 JSONL
     metricsPath: ""        # 留空 = ~/.dsh/metrics/ai-assistant.jsonl
 ```
