@@ -70,6 +70,7 @@ export const Config = z.object({
   checkD10: z.boolean().default(true).description('R16 沟通准确'),
   checkProgress: z.boolean().default(true).description('R5 台账与进度对齐'),
   checkEvidence: z.boolean().default(true).description('R10 无证据宣称验证'),
+  progressToolThreshold: z.number().default(5).description('R4 判据：本轮工具调用达到几次才算多步任务'),
   allowPatterns: z.array(z.string()).default([]).description('追加的正则放行模式'),
 });
 
@@ -115,6 +116,9 @@ export function apply(ctx, config) {
   const maxSteers = Number.isFinite(config.maxSteersPerTurn)
     ? Math.max(0, Math.floor(config.maxSteersPerTurn))
     : 1;
+  const toolThreshold = Number.isFinite(config.progressToolThreshold)
+    ? Math.max(1, Math.floor(config.progressToolThreshold))
+    : 5;
   const scanOptions = {
     allowPatterns: config.allowPatterns ?? [],
     checkD1: config.checkD1,
@@ -228,7 +232,7 @@ export function apply(ctx, config) {
         }
 
         const used = toolCounts.get(session);
-        if (todos === null && used !== undefined && used.turn === turn && used.count >= 5) {
+        if (todos === null && used !== undefined && used.turn === turn && used.count >= toolThreshold) {
           hits.push({
             key: 'r4',
             label: '多步任务没有待办台账',

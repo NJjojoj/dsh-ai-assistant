@@ -111,7 +111,9 @@ export function stripIgnored(text) {
     if (inFence) continue;
     if (/^\s*>/.test(line)) continue;
     if (/闸门快照/.test(line)) continue;
-    if (/\bD(?:1[0-2]|[1-9])\b/.test(line)) continue;
+    // 只跳过行首的闸门快照逐项行（「- D1 责任转嫁：…」），不跳过正文里出现的
+    // D1–D12 字样——旧写法 `\bD\d+\b` 会把「版本 D1 已上线」这类正常句子一并吃掉。
+    if (/^\s*(?:[-*+]\s*)?D(?:1[0-2]|[1-9])\b/.test(line)) continue;
     if (/^\s*`[^`]*`\s*$/.test(line)) continue;
     kept.push(line);
   }
