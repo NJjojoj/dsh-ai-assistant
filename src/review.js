@@ -89,6 +89,37 @@ async function collectHits({ session, turn, body, options }) {
 }
 
 /**
+ * 把一次命中交给指标层（fail-open：sink 抛错不影响复查主流程）。
+ *
+ * `recordHit` 由装配层注入（见 `index.js` 的 `createMetricsSink`）；没有注入时
+ * 这里是零成本空操作。
+ *
+ * @param options - installReview 的 options（含 recordHit / tracker / mode）。
+ * @param item - 命中项。
+ * @param item.session - 会话对象。
+ * @param item.turn - 轮号。
+ * @param item.hits - 命中数组。
+ * @param item.body - 已剔除忽略段落的正文。
+ * @param item.steered - 是否触发了纠正。
+ */
+function recordHit(options, { session, turn, hits, body, steered }) {
+  const record = options.recordHit;
+  if (typeof record !== 'function') return;
+  try {
+    record({
+      mode: options.mode,
+      turn,
+      hits,
+      snippet: body,
+      toolCount: options.tracker?.toolCount?.(session, turn) ?? null,
+      steered,
+    });
+  } catch {
+    // 指标失败不阻断复查。
+  }
+}
+
+/**
  * 安装复查钩子。
  *
  * @param ctx - 插件上下文。
@@ -116,16 +147,19 @@ export function installReview(ctx, options) {
 
     if (mode === 'warn') {
       ctx.logger?.info?.(`ai-assistant: 第 ${turn} 轮命中 ${summary}（warn 模式，不纠正）`);
+      recordHit(options, { session, turn, hits, body, steered: false });
       return;
     }
 
     if (tracker.steerCount(session, turn) >= maxSteers) {
       ctx.logger?.warn?.(`ai-assistant: 第 ${turn} 轮已达纠正上限 ${maxSteers}，放行（命中 ${summary}）`);
+      recordHit(options, { session, turn, hits, body, steered: false });
       return;
     }
 
     tracker.bumpSteer(session, turn);
     ctx.logger?.info?.(`ai-assistant: 第 ${turn} 轮命中 ${summary}，已要求纠正`);
+    recordHit(options, { session, turn, hits, body, steered: true });
     agent.steer(buildCorrection(summary));
   });
 }

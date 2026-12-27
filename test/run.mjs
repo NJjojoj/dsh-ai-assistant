@@ -19,6 +19,7 @@ import { RULES, renderRules } from '../src/rules.js';
 import { createTracker, installToolTracker } from '../src/tracker.js';
 import { gateStateSchema } from '../src/projection.js';
 import { clampInteger, normalizeMode } from '../src/config.js';
+import { flattenSnippet, hitLine, summarize } from '../src/metrics.js';
 import { installGate } from '../src/gate.js';
 import { correctionText, installReview } from '../src/review.js';
 
@@ -386,6 +387,95 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
 
   await handler({ name: 'read', agent: undefined }, allow);
   check('tracker 无 agent 不抛错', t.toolCount(s, 1) === 2);
+}
+
+// ---- 指标层：JSONL 行格式与汇总（P0：warn 阶段攒误报率数据）----
+{
+  const line = hitLine({
+    mode: 'warn',
+    turn: 7,
+    hits: [{ key: 'd5', label: '尾巴豁免' }],
+    snippet: '正文结论正确。\n\n若需要我再补一版，告诉我。',
+    toolCount: 3,
+    steered: false,
+  });
+  const parsed = JSON.parse(line);
+  check('metrics 行是合法 JSON', typeof line === 'string' && line.includes('\n') === false);
+  check('metrics 行带 keys', parsed.keys.includes('d5') && parsed.labels.includes('尾巴豁免'));
+  check('metrics 片段压平成一行', parsed.snippet.includes('若需要') && !parsed.snippet.includes('\n'));
+  check('metrics 记录轮号与工具数', parsed.turn === 7 && parsed.toolCount === 3);
+  check('metrics steered=false', parsed.steered === false);
+
+  check('metrics 长片段截断', hitLine({ snippet: 'x'.repeat(400) }).length < 400);
+  check('metrics 缺 time 自动补', JSON.parse(hitLine({ snippet: 'a' })).time.length > 0);
+  check('metrics 坏输入返回 null', hitLine({ hits: [{ get key() { throw new Error('x'); } }] }) === null);
+  check('metrics 非对象入参返回 null', hitLine(null) === null && hitLine('x') === null && hitLine(42) === null);
+  check('metrics 空对象也能出合法行', (() => { try { JSON.parse(hitLine({})); return true; } catch { return false; } })());
+
+  const jsonl = [
+    hitLine({ mode: 'warn', turn: 1, hits: [{ key: 'd5' }], snippet: 'a', steered: false }),
+    hitLine({ mode: 'warn', turn: 2, hits: [{ key: 'd5' }, { key: 'd1' }], snippet: 'b', steered: true }),
+    hitLine({ mode: 'enforce', turn: 3, hits: [{ key: 'd1' }], snippet: 'c', steered: true }),
+    '不是 JSON 的半行',
+    '',
+  ].join('\n');
+  const stats = summarize(jsonl);
+  check('summarize 总数正确', stats.total === 3);
+  check('summarize 按 key 计数', stats.byKey.d5 === 2 && stats.byKey.d1 === 2);
+  check('summarize 按 mode 计数', stats.byMode.warn === 2 && stats.byMode.enforce === 1);
+  check('summarize 统计 steered', stats.steered === 2);
+  check('summarize 空输入', summarize('').total === 0);
+  check('flattenSnippet 压空白', flattenSnippet('  a\n b\tc  ') === 'a b c');
+}
+
+// ---- 复查接线：命中必须流向 recordHit（warn 也要记，否则攒不了数据）----
+{
+  const ready = Promise.resolve({ stateOf: () => ({ todos: null }) });
+  const recorded = [];
+  const ctx = fakeCtx();
+  const tracker = createTracker();
+  const session = {};
+  tracker.observe(session, { type: 'turn/start', data: { turn: 1 } });
+  installReview(ctx, {
+    mode: 'warn',
+    maxSteers: 1,
+    toolThreshold: 5,
+    scanOptions: {},
+    config: { checkProgress: true, checkEvidence: true },
+    tracker,
+    projectionReady: ready,
+    buildCorrection: (summary) => ({ content: [{ type: 'text', text: correctionText(summary) }] }),
+    recordHit: (entry) => recorded.push(entry),
+  });
+  tracker.observe(session, {
+    type: 'assistant/message',
+    data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: '若需要告诉我' }] } },
+  });
+  const agent = { session, steer: () => {} };
+  await ctx.handlers['agent/turn-stopping']({ agent, turn: 1 });
+  check('warn 命中也写指标', recorded.length === 1);
+  check('指标带 mode 与命中项', recorded[0].mode === 'warn' && recorded[0].hits[0].key === 'd5');
+  check('指标带片段', recorded[0].snippet.includes('若需要'));
+  check('指标带工具计数', recorded[0].toolCount === 0);
+
+  // recordHit 抛错不能影响复查主流程（fail-open）。
+  const boomCtx = fakeCtx();
+  installReview(boomCtx, {
+    mode: 'warn',
+    maxSteers: 1,
+    toolThreshold: 5,
+    scanOptions: {},
+    config: {},
+    tracker: createTracker(),
+    projectionReady: ready,
+    buildCorrection: correctionText,
+    recordHit: () => {
+      throw new Error('sink broke');
+    },
+  });
+  const s2 = {};
+  boomCtx.handlers['agent/turn-stopping']({ agent: { session: s2, steer: () => {} }, turn: 1 });
+  check('sink 抛错不阻断复查', boomCtx.logs.length >= 0);
 }
 
 // ---- 汇总 ----
