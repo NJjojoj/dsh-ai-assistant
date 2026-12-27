@@ -101,8 +101,9 @@ async function collectHits({ session, turn, body, options }) {
  * @param item.hits - 命中数组。
  * @param item.body - 已剔除忽略段落的正文。
  * @param item.steered - 是否触发了纠正。
+ * @param item.type - 记录类型：'hit'（默认）或 'praise'（干净交付点赞）。
  */
-function recordHit(options, { session, turn, hits, body, steered }) {
+function recordHit(options, { session, turn, hits, body, steered, type }) {
   const record = options.recordHit;
   if (typeof record !== 'function') return;
   try {
@@ -113,6 +114,7 @@ function recordHit(options, { session, turn, hits, body, steered }) {
       snippet: body,
       toolCount: options.tracker?.toolCount?.(session, turn) ?? null,
       steered,
+      type,
     });
   } catch {
     // 指标失败不阻断复查。
@@ -120,14 +122,33 @@ function recordHit(options, { session, turn, hits, body, steered }) {
 }
 
 /**
+ * 点赞：干净交付的正反馈。
+ *
+ * 判据（三条同时满足才算——避免把「没干活也没犯错」的一句寒暄也夸了）：
+ *   - 本轮复查零命中；
+ *   - 回复有实质内容（剔除忽略段落后 ≥ {@link PRAISE_MIN_CHARS} 字符）；
+ *   - 该轮真的干过活（至少一次工具调用）。
+ *
+ * 连赞计数按会话累计（WeakMap，随会话回收），每 {@link PRAISE_MILESTONE} 次
+ * 在日志里特别表扬一次。fail-open：任何异常都不影响轮次收尾。
+ */
+
+/** 干净回复的最小实质长度（字符）。 */
+export const PRAISE_MIN_CHARS = 40;
+
+/** 特别表扬的连赞里程碑。 */
+export const PRAISE_MILESTONE = 10;
+
+/**
  * 安装复查钩子。
  *
  * @param ctx - 插件上下文。
- * @param options - mode / maxSteers / toolThreshold / scanOptions / config / tracker / projectionReady / buildCorrection。
+ * @param options - mode / maxSteers / toolThreshold / scanOptions / config / tracker / projectionReady / buildCorrection / praise。
  * @returns disposer。
  */
 export function installReview(ctx, options) {
   const { mode, maxSteers, tracker, buildCorrection } = options;
+  const praiseCounts = new WeakMap();
 
   return ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
     if (mode === 'off') return;
@@ -141,7 +162,30 @@ export function installReview(ctx, options) {
     if (body.trim().length === 0) return;
 
     const hits = await collectHits({ session, turn, body, options });
-    if (hits.length === 0) return;
+    if (hits.length === 0) {
+      // 零命中：干得干净就点赞。寒暄或没干活的不夸。
+      if (options.praise === true && body.length >= PRAISE_MIN_CHARS && (tracker.toolCount(session, turn) ?? 0) >= 1) {
+        try {
+          const next = (praiseCounts.get(session) ?? 0) + 1;
+          praiseCounts.set(session, next);
+          const milestone = next % PRAISE_MILESTONE === 0
+            ? `，连续 ${next} 轮干净交付，👍👍 特别表扬`
+            : '，👍';
+          ctx.logger?.info?.(`ai-assistant: 第 ${turn} 轮交付干净${milestone}`);
+          recordHit(options, {
+            session,
+            turn,
+            hits: [{ key: 'praise', label: '干净交付' }],
+            body,
+            steered: false,
+            type: 'praise',
+          });
+        } catch {
+          // 点赞失败不影响轮次收尾。
+        }
+      }
+      return;
+    }
 
     const summary = hits.map((hit) => `${hit.label}（${hit.hint}）`).join('；');
 

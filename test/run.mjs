@@ -364,6 +364,94 @@ check(
   check('review 无证据宣称验证会 steer', evidenceCase.steers.length === 1);
 }
 
+// ---- 点赞：干净交付的正反馈 ----
+{
+  const ready = Promise.resolve({ stateOf: () => ({ todos: null }) });
+  const LONG = '已把端点改回 /api/plan/v3 并回归完成：三个接口的返回结构与预期一致，11 个模型全部可用，本轮没有遗留问题。';
+  const mk = async (opts = {}) => {
+    const ctx = fakeCtx();
+    const tracker = createTracker();
+    const session = {};
+    tracker.observe(session, { type: 'turn/start', data: { turn: 1 } });
+    const recorded = [];
+    installReview(ctx, {
+      mode: 'warn',
+      maxSteers: 1,
+      toolThreshold: 5,
+      scanOptions: {},
+      config: { checkProgress: true, checkEvidence: true },
+      tracker,
+      projectionReady: ready,
+      buildCorrection: (summary) => ({ content: [{ type: 'text', text: correctionText(summary) }] }),
+      praise: true,
+      recordHit: (entry) => recorded.push(entry),
+      ...opts,
+    });
+    const handler = ctx.handlers['agent/turn-stopping'];
+    const agent = { session, steer: () => {} };
+    const feed = (text, turn = 1) =>
+      tracker.observe(session, {
+        type: 'assistant/message',
+        data: { turn, step: 1, message: { content: [{ type: 'text', text }] } },
+      });
+    return { handler, agent, feed, ctx, tracker, recorded, session };
+  };
+
+  // 干净 + 有实质内容 + 干过活 → 点赞。
+  const praiseCase = await mk();
+  praiseCase.tracker.recordTool(praiseCase.session, 'read');
+  praiseCase.feed(LONG);
+  await praiseCase.handler({ agent: praiseCase.agent, turn: 1 });
+  check(
+    'praise 干净交付记 praise 指标',
+    praiseCase.recorded.length === 1 &&
+      praiseCase.recorded[0].type === 'praise' &&
+      praiseCase.recorded[0].hits[0].key === 'praise',
+  );
+  check('praise 日志带 👍', praiseCase.ctx.logs.some((log) => log.includes('👍')));
+
+  // praise 关掉就不记。
+  const praiseOff = await mk({ praise: false });
+  praiseOff.tracker.recordTool(praiseOff.session, 'read');
+  praiseOff.feed(LONG);
+  await praiseOff.handler({ agent: praiseOff.agent, turn: 1 });
+  check('praise praise=false 不记', praiseOff.recorded.length === 0);
+
+  // 寒暄（太短）不夸。
+  const praiseShort = await mk();
+  praiseShort.tracker.recordTool(praiseShort.session, 'read');
+  praiseShort.feed('好的，已完成。');
+  await praiseShort.handler({ agent: praiseShort.agent, turn: 1 });
+  check('praise 太短的回复不夸', praiseShort.recorded.length === 0);
+
+  // 没干活（零工具调用）不夸。
+  const praiseIdle = await mk();
+  praiseIdle.feed(LONG);
+  await praiseIdle.handler({ agent: praiseIdle.agent, turn: 1 });
+  check('praise 零工具调用不夸', praiseIdle.recorded.length === 0);
+
+  // 命中的轮次不夸（会记 hit 指标，但不得出现 praise）。
+  const praiseHit = await mk();
+  praiseHit.tracker.recordTool(praiseHit.session, 'read');
+  praiseHit.feed('若需要告诉我');
+  await praiseHit.handler({ agent: praiseHit.agent, turn: 1 });
+  check('praise 命中轮次不夸', praiseHit.recorded.length === 1 && praiseHit.recorded[0].type !== 'praise');
+
+  // 连赞里程碑：第 10 次特别表扬。
+  const milestone = await mk();
+  for (let turn = 1; turn <= 10; turn += 1) {
+    milestone.tracker.observe(milestone.session, { type: 'turn/start', data: { turn } });
+    milestone.tracker.recordTool(milestone.session, 'read');
+    milestone.feed(`${LONG}（第 ${turn} 轮）`, turn);
+    await milestone.handler({ agent: milestone.agent, turn });
+  }
+  check('praise 连赞计数为 10', milestone.recorded.length === 10);
+  check(
+    'praise 第 10 次特别表扬',
+    milestone.ctx.logs.some((log) => log.includes('连续 10 轮干净交付')),
+  );
+}
+
 // ---- 配置归一化：未知 mode 绝不静默变成 enforce ----
 check('normalizeMode 认 enforce', normalizeMode('enforce') === 'enforce');
 check('normalizeMode 认 off', normalizeMode('off') === 'off');
@@ -442,6 +530,20 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
   check('summarize 按 mode 计数', stats.byMode.warn === 2 && stats.byMode.enforce === 1);
   check('summarize 统计 steered', stats.steered === 2);
   check('summarize 空输入', summarize('').total === 0);
+  check(
+    'hitLine praise 类型落 type 字段',
+    JSON.parse(hitLine({ mode: 'warn', turn: 4, hits: [{ key: 'praise' }], snippet: 'x', steered: false, type: 'praise' })).type === 'praise',
+  );
+  check(
+    'hitLine 缺 type 默认 hit',
+    JSON.parse(hitLine({ mode: 'warn', turn: 5, hits: [], snippet: 'x', steered: false })).type === 'hit',
+  );
+  const withPraise = summarize([
+    hitLine({ mode: 'warn', turn: 1, hits: [{ key: 'd5' }], snippet: 'a', steered: false, type: 'praise' }),
+    hitLine({ mode: 'warn', turn: 2, hits: [{ key: 'd1' }], snippet: 'b', steered: false }),
+  ]);
+  check('summarize 统计 praises', withPraise.praises === 1);
+  check('summarize 命中行不计 praises', summarize([hitLine({ mode: 'warn', turn: 1, hits: [{ key: 'd1' }], snippet: 'b', steered: false })]).praises === 0);
   check('flattenSnippet 压空白', flattenSnippet('  a\n b\tc  ') === 'a b c');
 }
 
