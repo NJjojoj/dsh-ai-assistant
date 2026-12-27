@@ -15,6 +15,34 @@
 /** 单条记录里片段的最大长度。 */
 export const SNIPPET_MAX = 160;
 
+/** 指标文件默认轮转上限（字节）：约两周中等强度的量。 */
+export const METRICS_MAX_BYTES_DEFAULT = 1_000_000;
+
+/**
+ * 轮转目标路径：主文件超限时滚动到这里。
+ *
+ * @param path - 主 JSONL 路径。
+ * @returns `${path}.1`。
+ */
+export function rotatedPath(path) {
+  return `${path}.1`;
+}
+
+/**
+ * 是否该轮转。达到或超过上限就滚——边界上宁可早滚，避免长期贴着上限。
+ *
+ * fail-safe：maxBytes 非正数或非法、size 未知（NaN），一律不轮转，照常追加。
+ *
+ * @param size - 当前文件字节数；读不到时传 NaN。
+ * @param maxBytes - 轮转上限。
+ * @returns 是否轮转。
+ */
+export function shouldRotate(size, maxBytes) {
+  const max = Number(maxBytes);
+  if (!Number.isFinite(max) || max <= 0) return false;
+  return Number.isFinite(size) && size >= max;
+}
+
 /**
  * 压平一段文本为一行：去换行、去首尾空白、截断。
  *
