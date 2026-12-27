@@ -80,6 +80,7 @@ export const Config = z.object({
     .string()
     .default('')
     .description('指标文件路径；留空用 ~/.dsh/metrics/ai-assistant.jsonl'),
+  praise: z.boolean().default(true).description('干净交付点赞：零命中且有实质内容的回复记一条 praise 指标'),
 });
 
 /**
@@ -177,6 +178,7 @@ export function apply(ctx, config) {
       recordHit: config.metrics
         ? createMetricsSink(config.metricsPath ? config.metricsPath : defaultMetricsPath())
         : undefined,
+      praise: config.praise !== false,
     }),
   );
 

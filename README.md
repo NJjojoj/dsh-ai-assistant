@@ -75,17 +75,22 @@ git clone https://github.com/NJjojoj/dsh-ai-assistant.git
     verificationTools: []  # 追加的验证工具名（R10 认这些工具跑过验证）
     metrics: true          # 命中记录写入 JSONL
     metricsPath: ""        # 留空 = ~/.dsh/metrics/ai-assistant.jsonl
+    praise: true           # 干净交付点赞（零命中 + 有实质内容 + 本轮干过活）
 ```
 
 ### 命中指标（warn 阶段攒误报率数据）
 
 每次命中会追加一行 JSONL 到指标文件：时间、mode、轮号、命中 key、命中的原始片段（截断 160 字）、该轮工具数、是否触发纠正。落盘 fail-open：写不进去不影响复查主流程。
 
-攒两周数据后用一行命令看汇总（按 key 出命中次数、按 mode 出分布）：
+攒两周数据后用一行命令看汇总（按 key 出命中次数、按 mode 出分布、`praises` 是干净交付点赞条数）：
 
 ```bash
 node -e "import('./src/metrics.js').then(m=>{const fs=require('fs');const os=require('os');console.log(m.summarize(fs.readFileSync(os.homedir()+'/.dsh/metrics/ai-assistant.jsonl','utf8')))})"
 ```
+
+### 干净交付点赞
+
+复查零命中、回复有实质内容（剔除忽略段落后 ≥ 40 字）且本轮至少调过一次工具时，记一条 `praise` 指标并在日志里 👍；同一会话连赞每满 10 次在日志里特别表扬一次。寒暄和没干活的轮次不夸。用 `praise: false` 关闭。
 
 判读标准：某个 key 的命中大多是误报（看 snippet 原文）就先在 patch 层关掉对应 `checkDx` 或加 `allowPatterns`；整体误报率 <2% 再考虑切 `enforce`。
 

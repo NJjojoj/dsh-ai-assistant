@@ -39,12 +39,13 @@ export function flattenSnippet(text) {
  * @param entry.snippet - 命中回复的原始片段。
  * @param entry.toolCount - 该轮工具调用次数。
  * @param entry.steered - 本条是否触发了 steer。
+ * @param entry.type - 记录类型：'hit'（默认，命中）或 'praise'（干净交付点赞）。
  * @returns JSON 字符串；entry 无法序列化时返回 null（调用方跳过）。
  */
 export function hitLine(entry) {
   // 整体不是对象时直接 null：调用方（sink）按「丢一条指标」处理，不抛错。
   if (entry === null || typeof entry !== 'object') return null;
-  const { time, mode, turn, hits, snippet, toolCount, steered } = entry;
+  const { time, mode, turn, hits, snippet, toolCount, steered, type } = entry;
   try {
     const list = Array.isArray(hits)
       ? hits.filter((hit) => hit && typeof hit === 'object')
@@ -58,6 +59,7 @@ export function hitLine(entry) {
       snippet: flattenSnippet(snippet),
       toolCount: Number.isFinite(toolCount) ? toolCount : null,
       steered: steered === true,
+      type: type === 'praise' ? 'praise' : 'hit',
     });
   } catch {
     return null;
@@ -70,7 +72,7 @@ export function hitLine(entry) {
  * 坏行（无法 parse、非对象）跳过不抛错——落盘侧可能出现半行写入。
  *
  * @param lines - JSONL 文本或行数组。
- * @returns { total, byKey, byMode, steered } 汇总对象。
+ * @returns { total, byKey, byMode, steered, praises } 汇总对象；praises 是干净交付点赞条数。
  */
 export function summarize(lines) {
   const rows = [];
@@ -89,13 +91,16 @@ export function summarize(lines) {
   const byKey = {};
   const byMode = {};
   let steered = 0;
+  let praises = 0;
   for (const row of rows) {
     byMode[row.mode] = (byMode[row.mode] ?? 0) + 1;
     if (row.steered === true) steered += 1;
+    // 点赞行与命中行同一行格式，靠 type 区分：只计 praise 行，命中行不计。
+    if (row.type === 'praise') praises += 1;
     for (const key of Array.isArray(row.keys) ? row.keys : []) {
       byKey[key] = (byKey[key] ?? 0) + 1;
     }
   }
 
-  return { total: rows.length, byKey, byMode, steered };
+  return { total: rows.length, byKey, byMode, steered, praises };
 }

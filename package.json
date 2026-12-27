@@ -1,6 +1,6 @@
 {
   "name": "dsh-ai-assistant",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Delivery gate for DeepSeek Harness: a resident rule section, a turn-end review, and a hard gate on the present tool.",
   "type": "module",
   "license": "MIT",
