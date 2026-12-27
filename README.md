@@ -75,6 +75,7 @@ git clone https://github.com/NJjojoj/dsh-ai-assistant.git
     verificationTools: []  # 追加的验证工具名（R10 认这些工具跑过验证）
     metrics: true          # 命中记录写入 JSONL
     metricsPath: ""        # 留空 = ~/.dsh/metrics/ai-assistant.jsonl
+    metricsMaxBytes: 1000000  # 轮转上限（字节）；超限滚成 .1，只留一份。0/负数关闭
     praise: true           # 干净交付点赞（零命中 + 有实质内容 + 本轮干过活）
 ```
 
@@ -91,6 +92,10 @@ node -e "import('./src/metrics.js').then(m=>{const fs=require('fs');const os=req
 ### 干净交付点赞
 
 复查零命中、回复有实质内容（剔除忽略段落后 ≥ 40 字）且本轮至少调过一次工具时，记一条 `praise` 指标并在日志里 👍；同一会话连赞每满 10 次在日志里特别表扬一次。寒暄和没干活的轮次不夸。用 `praise: false` 关闭。
+
+### 日志增长与轮转
+
+指标文件只追加会一直涨，所以默认开了轮转：主文件达到 `metricsMaxBytes`（默认 1 MB，约两周中等强度的量）时，把旧内容滚成 `ai-assistant.jsonl.1`（已有的 `.1` 直接覆盖——总共最多占 2 MB），新写入继续进主文件。想手动清理，删掉这两个文件即可，插件会自动重建。`metricsMaxBytes: 0` 可以关掉轮转。
 
 判读标准：某个 key 的命中大多是误报（看 snippet 原文）就先在 patch 层关掉对应 `checkDx` 或加 `allowPatterns`；整体误报率 <2% 再考虑切 `enforce`。
 

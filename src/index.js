@@ -27,7 +27,7 @@
  * @module dsh-ai-assistant
  */
 
-import { mkdir, appendFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import z from '@deepseek-ai/schemastery';
@@ -35,6 +35,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { clampInteger, normalizeMode } from './config.js';
 import { installGate } from './gate.js';
 import { hitLine } from './metrics.js';
+import { createMetricsSink } from './metrics-sink.js';
 import { registerProjection } from './projection.js';
 import { correctionText, installReview } from './review.js';
 import { renderRules } from './rules.js';
@@ -80,34 +81,21 @@ export const Config = z.object({
     .string()
     .default('')
     .description('指标文件路径；留空用 ~/.dsh/metrics/ai-assistant.jsonl'),
+  metricsMaxBytes: z
+    .number()
+    .default(1_000_000)
+    .description('指标文件轮转上限（字节）；超限滚成 .1 旧档，只留一份。0 或负数关闭轮转'),
   praise: z.boolean().default(true).description('干净交付点赞：零命中且有实质内容的回复记一条 praise 指标'),
 });
 
-/**
- * 建 metrics sink：每次命中追加一行 JSONL。
- *
- * fail-open 是硬要求：目录建不了、盘写不进，都不能影响复查主流程——指标是
- * 观察数据，不是闸门本身。序列化失败（hitLine 返回 null）同样跳过。
- *
- * @param {string} path - JSONL 文件路径。
- * @returns (entry) => void；path 为空串时返回空操作。
- */
-export function createMetricsSink(path) {
-  if (typeof path !== 'string' || path.length === 0) return () => {};
-  // 目录只需建一次：缓存 mkdir 的 Promise，后续命中直接等同一个句柄。
-  const ready = mkdir(dirname(path), { recursive: true }).catch(() => {
-    throw new Error(`ai-assistant metrics: cannot create ${dirname(path)}`);
-  });
-  return (entry) => {
-    const line = hitLine(entry);
-    if (line === null) return;
-    void ready
-      .then(() => appendFile(path, `${line}\n`, 'utf8'))
-      .catch(() => {
-        // 落盘失败只丢这一条指标，不抛出。
-      });
-  };
+/** metricsPath 留空时的默认落点。 */
+export function defaultMetricsPath() {
+  return resolve(homedir(), '.dsh', 'metrics', 'ai-assistant.jsonl');
 }
+
+// createMetricsSink 实现在 ./metrics-sink.js（不依赖 DSH 运行时，可离线测试）；
+// 这里 re-export 保持 `import { createMetricsSink } from './index.js'` 的旧路径可用。
+export { createMetricsSink };
 
 /** metricsPath 留空时的默认落点。 */
 export function defaultMetricsPath() {
@@ -176,7 +164,9 @@ export function apply(ctx, config) {
         }),
       // 命中指标：warn 阶段攒误报率数据，enforce 阶段同样记录（对比拦截效果）。
       recordHit: config.metrics
-        ? createMetricsSink(config.metricsPath ? config.metricsPath : defaultMetricsPath())
+        ? createMetricsSink(config.metricsPath ? config.metricsPath : defaultMetricsPath(), {
+            maxBytes: config.metricsMaxBytes,
+          })
         : undefined,
       praise: config.praise !== false,
     }),

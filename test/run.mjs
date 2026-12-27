@@ -19,7 +19,7 @@ import { RULES, renderRules } from '../src/rules.js';
 import { createTracker, installToolTracker } from '../src/tracker.js';
 import { gateStateSchema } from '../src/projection.js';
 import { clampInteger, normalizeMode } from '../src/config.js';
-import { flattenSnippet, hitLine, summarize } from '../src/metrics.js';
+import { flattenSnippet, hitLine, rotatedPath, shouldRotate, summarize, METRICS_MAX_BYTES_DEFAULT } from '../src/metrics.js';
 import { makeVerificationPredicate } from '../src/scan.js';
 import { installGate } from '../src/gate.js';
 import { correctionText, installReview } from '../src/review.js';
@@ -545,6 +545,53 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
   check('summarize 统计 praises', withPraise.praises === 1);
   check('summarize 命中行不计 praises', summarize([hitLine({ mode: 'warn', turn: 1, hits: [{ key: 'd1' }], snippet: 'b', steered: false })]).praises === 0);
   check('flattenSnippet 压空白', flattenSnippet('  a\n b\tc  ') === 'a b c');
+}
+
+// ---- 轮转：指标文件超限滚动，日志不无限涨 ----
+{
+  const { createMetricsSink } = await import('../src/metrics-sink.js');
+  check('rotatedPath 后缀 .1', rotatedPath('a/b.jsonl') === 'a/b.jsonl.1');
+  check('shouldRotate 达上限轮转', shouldRotate(1_000_000, 1_000_000) === true);
+  check('shouldRotate 未达上限不转', shouldRotate(999, 1_000) === false);
+  check('shouldRotate maxBytes 非法不转', shouldRotate(999, 0) === false && shouldRotate(999, -1) === false && shouldRotate(999, Number.NaN) === false);
+  check('shouldRotate size 未知不转', shouldRotate(Number.NaN, 1_000) === false);
+  check('默认上限 1 MB', METRICS_MAX_BYTES_DEFAULT === 1_000_000);
+
+  // 真实文件行为：写满一个小上限，验证滚动与旧档内容。
+  const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'aimetrics-'));
+  try {
+    const file = join(dir, 'metrics.jsonl');
+    const bigLine = 'x'.repeat(600);
+    await writeFile(file, `${bigLine}\n${bigLine}\n`, 'utf8'); // 1202 字节，超过 1000。
+
+    const sink = createMetricsSink(file, { maxBytes: 1000 });
+    sink({ mode: 'warn', turn: 1, hits: [{ key: 'd5' }], snippet: 'old-file-content', steered: false });
+    sink({ mode: 'warn', turn: 2, hits: [{ key: 'd1' }], snippet: 'new-file-content', steered: false });
+    // 串行队列落定后校验。
+    await new Promise((r) => setTimeout(r, 120));
+
+    const rotated = await readFile(`${file}.1`, 'utf8');
+    check('轮转旧档含超限前的两行', rotated.includes(bigLine) && !rotated.includes('new-file-content'));
+    const fresh = await readFile(file, 'utf8');
+    check('主文件轮转后收两条新行', fresh.includes('new-file-content') && fresh.includes('old-file-content') && !fresh.includes(bigLine));
+    const stats = summarize(
+      [...rotated.split(/\r?\n/), ...fresh.split(/\r?\n/)].map((l) => l.trim()).filter((l) => l.startsWith('{')),
+    );
+    check('轮转不丢行：旧档 2 行 bigLine（非 JSON 不计）+ 新档 2 行 JSON', stats.total === 2);
+
+    // 二次轮转：更老的 .1 被覆盖（只留一份旧档）。
+    await writeFile(file, `${bigLine}\n${bigLine}\n`, 'utf8');
+    sink({ mode: 'warn', turn: 3, hits: [{ key: 'd5' }], snippet: 'second-roll', steered: false });
+    await new Promise((r) => setTimeout(r, 120));
+    const rotated2 = await readFile(`${file}.1`, 'utf8');
+    check('二次轮转覆盖旧档', !rotated2.includes('old-file-content') && rotated2.includes(bigLine));
+    check('二次轮转后主文件只有最新行', (await readFile(file, 'utf8')).includes('second-roll'));
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 // ---- 复查接线：命中必须流向 recordHit（warn 也要记，否则攒不了数据）----
