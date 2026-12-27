@@ -29,6 +29,7 @@
 
 import z from '@deepseek-ai/schemastery';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { clampInteger, normalizeMode } from './config.js';
 import { installGate } from './gate.js';
 import { registerProjection } from './projection.js';
 import { correctionText, installReview } from './review.js';
@@ -66,30 +67,6 @@ export const Config = z.object({
   progressToolThreshold: z.number().default(5).description('R4 判据：本轮工具调用达到几次才算多步任务'),
   allowPatterns: z.array(z.string()).default([]).description('追加的正则放行模式'),
 });
-
-/**
- * 规范化 mode，认不出的值一律回落到 warn（不静默变成 enforce）。
- *
- * @param value - 配置值。
- * @returns 'off' | 'warn' | 'enforce'。
- */
-function normalizeMode(value) {
-  return value === 'off' || value === 'enforce' ? value : 'warn';
-}
-
-/**
- * 把配置里的数字收敛成安全的正整数。
- *
- * 配置层已经校验过类型，这里只是防止 NaN / 负数 / 小数漏进来。
- *
- * @param value - 配置值。
- * @param fallback - 兜底值。
- * @param min - 允许的最小值。
- * @returns 收敛后的整数。
- */
-function clampInteger(value, fallback, min) {
-  return Number.isFinite(value) ? Math.max(min, Math.floor(value)) : fallback;
-}
 
 /**
  * 安装三层机制。

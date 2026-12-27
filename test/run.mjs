@@ -18,6 +18,7 @@ import {
 import { RULES, renderRules } from '../src/rules.js';
 import { createTracker } from '../src/tracker.js';
 import { gateStateSchema } from '../src/projection.js';
+import { clampInteger, normalizeMode } from '../src/config.js';
 import { installGate } from '../src/gate.js';
 import { correctionText, installReview } from '../src/review.js';
 
@@ -344,6 +345,22 @@ check(
   await evidenceCase.handler({ agent: evidenceCase.agent, turn: 1 });
   check('review 无证据宣称验证会 steer', evidenceCase.steers.length === 1);
 }
+
+// ---- 配置归一化：未知 mode 绝不静默变成 enforce ----
+check('normalizeMode 认 enforce', normalizeMode('enforce') === 'enforce');
+check('normalizeMode 认 off', normalizeMode('off') === 'off');
+check('normalizeMode 认 warn', normalizeMode('warn') === 'warn');
+check('normalizeMode 未知值回落 warn', normalizeMode('whatever') === 'warn');
+check('normalizeMode undefined 回落 warn', normalizeMode(undefined) === 'warn');
+check('normalizeMode 空串回落 warn', normalizeMode('') === 'warn');
+
+check('clampInteger 保留正常值', clampInteger(5, 1, 1) === 5);
+check('clampInteger 向下取整', clampInteger(2.9, 1, 1) === 2);
+check('clampInteger 低于下限取 min', clampInteger(0, 1, 1) === 1);
+check('clampInteger 负值取 min', clampInteger(-3, 1, 1) === 1);
+check('clampInteger NaN 用兜底', clampInteger(Number.NaN, 5, 1) === 5);
+check('clampInteger Infinity 用兜底', clampInteger(Number.POSITIVE_INFINITY, 5, 1) === 5);
+check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
 
 // ---- 汇总 ----
 if (failures.length === 0) {
