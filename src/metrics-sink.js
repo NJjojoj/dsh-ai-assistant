@@ -57,7 +57,9 @@ export function createMetricsSink(path, options = {}) {
         await appendFile(path, `${line}\n`, 'utf8');
       })
       .catch(() => {
-        // 落盘或轮转失败只丢这一条指标，不抛出、不断链。
+        // 刻意的静默 fail-open：落盘或轮转失败只丢这一条指标，不抛出、不断链。
+        // sink 层没有 logger（纯函数可测），调用方在 index.js 里可自行观测文件
+        // 停止增长来发现异常；打点是观察数据，静默降级优于让复查流程受影响。
       });
   };
 }

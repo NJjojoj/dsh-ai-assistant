@@ -97,11 +97,6 @@ export function defaultMetricsPath() {
 // 这里 re-export 保持 `import { createMetricsSink } from './index.js'` 的旧路径可用。
 export { createMetricsSink };
 
-/** metricsPath 留空时的默认落点。 */
-export function defaultMetricsPath() {
-  return resolve(homedir(), '.dsh', 'metrics', 'ai-assistant.jsonl');
-}
-
 /**
  * 安装三层机制。
  *
