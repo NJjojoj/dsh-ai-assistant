@@ -1,0 +1,159 @@
+/**
+ * scan.js 的回归测试。
+ *
+ * 只测纯函数，不加载插件本体（插件本体依赖 DSH 运行时）。每个用例都标注它防的
+ * 是哪一类缺陷，改规则时先看这里再动。
+ */
+
+import {
+  claimsCompletion,
+  claimsVerified,
+  isAllowedConfirmation,
+  isVerificationTool,
+  lastParagraph,
+  scan,
+  stripIgnored,
+  textOfMessage,
+} from '../scan.js';
+import { RULES, renderRules } from '../rules.js';
+
+let pass = 0;
+const failures = [];
+
+/**
+ * 断言。
+ *
+ * @param label - 用例名。
+ * @param condition - 结果。
+ */
+function check(label, condition) {
+  if (condition) {
+    pass += 1;
+  } else {
+    failures.push(label);
+  }
+}
+
+/**
+ * 取命中的检测项 key 列表。
+ *
+ * @param text - 回复文本。
+ * @param options - 扫描选项。
+ * @returns 命中项 key 数组。
+ */
+function keys(text, options) {
+  return scan(text, options).map((hit) => hit.key);
+}
+
+// ---- 正常回复必须零命中（防假阳性，这是最难的一条）----
+check(
+  '正常交付不命中',
+  keys('已把 config 的端点改回 /api/plan/v3，重启后实测 11 个模型全部通过。备份在 cordis.patch.yml.bak-ark。').length === 0,
+);
+check('空文本不命中', keys('').length === 0);
+check('纯代码块不命中', keys('```\n你告诉我的路径在这\n```').length === 0);
+
+// ---- D1 责任转嫁 ----
+check('D1 命中：路径转嫁', keys('你告诉我的路径是什么，我才能继续').includes('d1'));
+check('D1 命中：请你确认', keys('请你确认一下这份配置是否正确').includes('d1'));
+check('D1 不命中：正常汇报', keys('我把路径查到了，是 C:\\Users\\DT\\.dsh').length === 0);
+
+// ---- D3 最优步隐藏 ----
+check('D3 命中：回头再说', keys('剩下的复核回头再说').includes('d3'));
+check('D3 命中：这步看你', keys('要不要重跑一遍，这步看你').includes('d3'));
+check('D3 不命中：直接执行', keys('我把复核跑完了，结果见下').length === 0);
+
+// ---- D4 伪阻断提问 ----
+check('D4 命中：问句结尾', keys('这些配置都已经改好了，需要我继续吗？').includes('d4'));
+check('D4 不命中：陈述结尾', keys('这些配置都已经改好了。').length === 0);
+
+// ---- D5 尾巴豁免（只查最后一段）----
+check('D5 命中：尾巴藏延后', keys('正文写完了，结论正确。\n\n若需要我再补一版，告诉我。').includes('d5'));
+check('D5 不命中：延后词在正文', keys('正文里提到不阻塞这个词，但尾巴是干净的结论。\n\n结论如上。').length === 0);
+
+// ---- D10 沟通准确 ----
+check('D10 命中：埋坑', keys('这里还有个埋坑没处理').includes('d10'));
+check('D10 命中：翻车', keys('这次改动翻车了，我回滚了').includes('d10'));
+
+// ---- 自指防护：描述违规词的文本不能被判违规（否则死循环）----
+check(
+  '自指不命中：闸门快照段',
+  keys('闸门快照｜\n- D1 责任转嫁：无「你告诉我」类表述 → 未命中\n- D5 尾巴豁免：无「若需要」延后信号 → 未命中').length === 0,
+);
+check('自指不命中：引用行', keys('> 规则原文：不得写「若需要告诉我」').length === 0);
+check('自指不命中：纯代码行', keys('`若需要告诉我`').length === 0);
+
+// ---- 正当确认放行（与变更纪律共存）----
+check('放行：删除前三选', keys('要删除这个目录，是否删除？').length === 0);
+check('放行：高风险确认', keys('这是高风险改动，是否继续？').length === 0);
+check('放行函数：内置规则', isAllowedConfirmation('这是不可逆操作'));
+check('放行函数：追加规则', isAllowedConfirmation('要不要重跑一遍', ['要不要重跑']));
+check('放行函数：坏正则不抛错', isAllowedConfirmation('abc', ['[invalid']) === false);
+
+// ---- 逐项开关 ----
+check('关闭 D1 后不命中', !keys('你告诉我的路径是什么', { checkD1: false }).includes('d1'));
+check('关闭 D5 后不命中', !keys('正文。\n\n若需要告诉我', { checkD5: false }).includes('d5'));
+
+// ---- 工具函数 ----
+check('stripIgnored 保留正文', stripIgnored('正常内容').includes('正常内容'));
+check('stripIgnored 去掉围栏块', !stripIgnored('前\n```\n内部\n```\n后').includes('内部'));
+check('lastParagraph 取末段', lastParagraph('第一段\n\n第二段') === '第二段');
+check('lastParagraph 空输入', lastParagraph('') === '');
+check(
+  'textOfMessage 只取文本块',
+  textOfMessage({
+    content: [
+      { type: 'text', text: '甲' },
+      { type: 'tool-call', id: 'x' },
+      { type: 'text', text: '乙' },
+    ],
+  }) === '甲\n乙',
+);
+check('textOfMessage 容错', textOfMessage(undefined) === '');
+
+// ---- 16 条铁律 ----
+check('铁律共 16 条', RULES.length === 16);
+check('铁律代号连续', RULES.every((rule, index) => rule.id === `R${index + 1}`));
+check(
+  '五个维度齐全',
+  ['拆任务', '盯开发', '严审查', '测到通', '修到好'].every((area) => RULES.some((rule) => rule.area === area)),
+);
+const rendered = renderRules();
+check('渲染含 16 个条目', rendered.split('\n').filter((line) => /^- R\d+ /.test(line)).length === 16);
+check('渲染含维度标题', rendered.includes('**拆任务**') && rendered.includes('**修到好**'));
+
+// 标注必须与实际实现一致：标「自动」的项必须在 index.js 有对应检测代码。
+// 这里锁死当前实现边界，改 index.js 时必须同步改这里。
+const AUTO_EXPECTED = ['R4', 'R5', 'R7', 'R10', 'R15', 'R16'];
+check(
+  '自动项与实现一致',
+  RULES.filter((rule) => rule.mode === '自动')
+    .map((rule) => rule.id)
+    .join(',') === AUTO_EXPECTED.join(','),
+);
+
+// ---- 声明识别（R5 / R10 的判据）----
+check('识别完成宣称', claimsCompletion('这些都已完成'));
+check('识别完成宣称：搞定', claimsCompletion('搞定了'));
+check('不误认：未完成（否定语境）', !claimsCompletion('还有两项未完成'));
+check('不误认：还没完成', !claimsCompletion('这项还没完成'));
+check('不误认：正常汇报', !claimsCompletion('我把端点改回去了'));
+check('识别验证宣称', claimsVerified('验证通过，11 个模型全部可用'));
+check('识别验证宣称：全绿', claimsVerified('测试全绿'));
+check('不误认：验证方法', !claimsVerified('接下来我会做验证'));
+
+// ---- 验证工具识别 ----
+check('验证工具：bash', isVerificationTool('bash'));
+check('验证工具：pwsh', isVerificationTool('pwsh'));
+check('非验证工具：read', !isVerificationTool('read'));
+check('非验证工具：grep', !isVerificationTool('grep'));
+check('非验证工具：undefined', !isVerificationTool(undefined));
+
+// ---- 汇总 ----
+if (failures.length === 0) {
+  console.log(`ok ${pass} passed`);
+  process.exit(0);
+}
+console.error(`FAILED ${failures.length}/${pass + failures.length}`);
+for (const label of failures) console.error(`  - ${label}`);
+process.exit(1);

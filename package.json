@@ -1,0 +1,50 @@
+{
+  "name": "dsh-ai-assistant",
+  "version": "0.1.0",
+  "description": "Delivery gate for DeepSeek Harness: a resident rule section, a turn-end review, and a hard gate on the present tool.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "scan.js",
+    "rules.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "delivery",
+    "gate",
+    "self-check"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NJjojoj/dsh-ai-assistant.git"
+  },
+  "homepage": "https://github.com/NJjojoj/dsh-ai-assistant#readme",
+  "bugs": {
+    "url": "https://github.com/NJjojoj/dsh-ai-assistant/issues"
+  },
+  "scripts": {
+    "test": "node test/run.mjs"
+  }
+}

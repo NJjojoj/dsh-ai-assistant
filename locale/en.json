@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AI assistant",
+    "description": "Delivery gate: a resident rule section tells the model the rules before it writes, a turn-end review re-reads the latest reply, and the present tool gets a hard gate. Observes by default; switch to enforce after you have false-positive data.",
+    "detail": "docs/DETAIL.md"
+  }
+}
