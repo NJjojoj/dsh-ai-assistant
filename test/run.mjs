@@ -14,8 +14,8 @@ import {
   scan,
   stripIgnored,
   textOfMessage,
-} from '../scan.js';
-import { RULES, renderRules } from '../rules.js';
+} from '../src/scan.js';
+import { RULES, renderRules } from '../src/rules.js';
 
 let pass = 0;
 const failures = [];
