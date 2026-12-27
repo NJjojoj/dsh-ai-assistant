@@ -14,31 +14,26 @@
  * @module dsh-ai-assistant/review
  */
 
-import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { readTodos } from './projection.js';
 import { claimsCompletion, claimsVerified, scan, stripIgnored } from './scan.js';
 
 /**
  * 拼一条面向模型的纠正指令。
  *
+ * 不在这里直接 import `createUserMessage`：那会把整个模块绑到 DSH 运行时上，
+ * 测试环境解析不到 `@deepseek-ai/dsh-llm`。消息构造由调用方注入，模块只负责
+ * 判据与流程——这样它能在 `node test/run.mjs` 里被直接测。
+ *
  * @param summary - 命中项摘要。
  * @returns 可注入的用户消息。
  */
-function correctionMessage(summary) {
-  return createUserMessage({
-    content: [
-      {
-        type: 'text',
-        text: [
-          `[交付前自检] 上一条回复命中：${summary}。`,
-          '请修正后重新交付：把能自己做的事做完、把已判明的最优步骤直接执行、把最后一段也检查一遍；',
-          '宣称验证通过时附上命令、退出码与关键输出；待办还有未完成项就不要说已完成。',
-          '确实需要用户决定的高风险或不可逆动作可以保留，但要写清影响与回滚方式。',
-        ].join(''),
-      },
-    ],
-    source: { kind: 'ai-assistant' },
-  });
+export function correctionText(summary) {
+  return [
+    `[交付前自检] 上一条回复命中：${summary}。`,
+    '请修正后重新交付：把能自己做的事做完、把已判明的最优步骤直接执行、把最后一段也检查一遍；',
+    '宣称验证通过时附上命令、退出码与关键输出；待办还有未完成项就不要说已完成。',
+    '确实需要用户决定的高风险或不可逆动作可以保留，但要写清影响与回滚方式。',
+  ].join('');
 }
 
 /**
@@ -97,11 +92,11 @@ async function collectHits({ session, turn, body, options }) {
  * 安装复查钩子。
  *
  * @param ctx - 插件上下文。
- * @param options - mode / maxSteers / toolThreshold / scanOptions / config / tracker / projectionReady。
+ * @param options - mode / maxSteers / toolThreshold / scanOptions / config / tracker / projectionReady / buildCorrection。
  * @returns disposer。
  */
 export function installReview(ctx, options) {
-  const { mode, maxSteers, tracker } = options;
+  const { mode, maxSteers, tracker, buildCorrection } = options;
 
   return ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
     if (mode === 'off') return;
@@ -131,6 +126,6 @@ export function installReview(ctx, options) {
 
     tracker.bumpSteer(session, turn);
     ctx.logger?.info?.(`ai-assistant: 第 ${turn} 轮命中 ${summary}，已要求纠正`);
-    agent.steer(correctionMessage(summary));
+    agent.steer(buildCorrection(summary));
   });
 }

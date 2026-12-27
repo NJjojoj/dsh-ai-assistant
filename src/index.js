@@ -28,9 +28,10 @@
  */
 
 import z from '@deepseek-ai/schemastery';
+import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { installGate } from './gate.js';
 import { registerProjection } from './projection.js';
-import { installReview } from './review.js';
+import { correctionText, installReview } from './review.js';
 import { renderRules } from './rules.js';
 import { createTracker } from './tracker.js';
 
@@ -143,6 +144,12 @@ export function apply(ctx, config) {
       config,
       tracker,
       projectionReady,
+      // 消息构造放在这里，让 review.js 不依赖 DSH 运行时、可被离线测试。
+      buildCorrection: (summary) =>
+        createUserMessage({
+          content: [{ type: 'text', text: correctionText(summary) }],
+          source: { kind: 'ai-assistant' },
+        }),
     }),
   );
 

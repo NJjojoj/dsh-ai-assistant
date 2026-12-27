@@ -18,6 +18,33 @@ import {
 import { RULES, renderRules } from '../src/rules.js';
 import { createTracker } from '../src/tracker.js';
 import { gateStateSchema } from '../src/projection.js';
+import { installGate } from '../src/gate.js';
+import { correctionText, installReview } from '../src/review.js';
+
+/**
+ * 最小 ctx 替身：只实现被测模块用到的 `on` 与 `logger`。
+ *
+ * 被测模块把消息构造注入进来（`buildCorrection`），所以这里不需要伪造 DSH
+ * 运行时——`review.js` / `gate.js` 能在纯 node 下被直接调用。
+ *
+ * @returns 带 handlers 表的假 ctx。
+ */
+function fakeCtx() {
+  const handlers = {};
+  const logs = [];
+  return {
+    handlers,
+    logs,
+    on(event, handler) {
+      handlers[event] = handler;
+      return () => {};
+    },
+    logger: {
+      info: (message) => logs.push(message),
+      warn: (message) => logs.push(message),
+    },
+  };
+}
 
 let pass = 0;
 const failures = [];
@@ -214,6 +241,109 @@ check(
     }
   })(),
 );
+
+// ---- 硬闸（installGate）：三档模式与工具过滤 ----
+{
+  const mk = (opts) => {
+    const ctx = fakeCtx();
+    installGate(ctx, { scanOptions: {}, tracker: createTracker(), ...opts });
+    return ctx.handlers['tools/pre-execute'];
+  };
+  const present = (text) => ({ name: 'present', arguments: { description: text } });
+  const allow = () => ({ kind: 'allow' });
+
+  check('gate warn 模式放行', mk({ mode: 'warn', gatePresent: true })(present('若需要告诉我'), allow).kind === 'allow');
+  check(
+    'gate off 模式放行',
+    mk({ mode: 'off', gatePresent: true })(present('若需要告诉我'), allow).kind === 'allow',
+  );
+  check(
+    'gate enforce + gatePresent=false 放行',
+    mk({ mode: 'enforce', gatePresent: false })(present('若需要告诉我'), allow).kind === 'allow',
+  );
+  check(
+    'gate 非 present 工具放行',
+    mk({ mode: 'enforce', gatePresent: true })({ name: 'read', arguments: {} }, allow).kind === 'allow',
+  );
+  const denied = mk({ mode: 'enforce', gatePresent: true })(present('若需要告诉我'), allow);
+  check('gate 命中则 deny', denied.kind === 'deny');
+  check('gate deny 带理由', typeof denied.reason === 'string' && denied.reason.length > 0);
+  check(
+    'gate 干净文本放行',
+    mk({ mode: 'enforce', gatePresent: true })(present('交付说明：11 个模型全部可用'), allow).kind === 'allow',
+  );
+}
+
+// ---- 复查（installReview）：命不命中、什么模式动手 ----
+{
+  const ready = Promise.resolve({ stateOf: () => ({ todos: null }) });
+  const mk = async (opts) => {
+    const ctx = fakeCtx();
+    const tracker = createTracker();
+    const session = {};
+    tracker.observe(session, { type: 'turn/start', data: { turn: 1 } });
+    installReview(ctx, {
+      maxSteers: 1,
+      toolThreshold: 5,
+      scanOptions: {},
+      config: { checkProgress: true, checkEvidence: true },
+      tracker,
+      projectionReady: ready,
+      buildCorrection: (summary) => ({
+        content: [{ type: 'text', text: correctionText(summary) }],
+        source: { kind: 'ai-assistant' },
+      }),
+      ...opts,
+    });
+    const handler = ctx.handlers['agent/turn-stopping'];
+    const steers = [];
+    const agent = { session, steer: (message) => steers.push(message) };
+    const feed = (text) =>
+      tracker.observe(session, {
+        type: 'assistant/message',
+        data: { turn: 1, step: 1, message: { content: [{ type: 'text', text }] } },
+      });
+    return { handler, agent, steers, feed, ctx };
+  };
+
+  const offCase = await mk({ mode: 'off' });
+  offCase.feed('若需要告诉我');
+  await offCase.handler({ agent: offCase.agent, turn: 1 });
+  check('review off 模式不动手', offCase.steers.length === 0);
+
+  const warnCase = await mk({ mode: 'warn' });
+  warnCase.feed('若需要告诉我');
+  await warnCase.handler({ agent: warnCase.agent, turn: 1 });
+  check('review warn 模式不 steer', warnCase.steers.length === 0);
+
+  const cleanCase = await mk({ mode: 'enforce' });
+  cleanCase.feed('已把端点改回 /api/plan/v3，11 个模型全部可用。');
+  await cleanCase.handler({ agent: cleanCase.agent, turn: 1 });
+  check('review 干净回复不 steer', cleanCase.steers.length === 0);
+
+  const hitCase = await mk({ mode: 'enforce' });
+  hitCase.feed('若需要告诉我');
+  await hitCase.handler({ agent: hitCase.agent, turn: 1 });
+  check('review enforce 命中后 steer', hitCase.steers.length === 1);
+  check(
+    'review steer 消息带来源标记',
+    hitCase.steers[0]?.source?.kind === 'ai-assistant',
+  );
+
+  // 同一轮再命中一次，必须被 maxSteers 挡住，否则会无限纠正。
+  await hitCase.handler({ agent: hitCase.agent, turn: 1 });
+  check('review 达上限后不再 steer', hitCase.steers.length === 1);
+
+  // 换轮后配额重置。
+  hitCase.feed('若需要告诉我');
+  await hitCase.handler({ agent: hitCase.agent, turn: 2 });
+  check('review 换轮后不动手（回复轮号不匹配）', hitCase.steers.length === 1);
+
+  const evidenceCase = await mk({ mode: 'enforce' });
+  evidenceCase.feed('验证通过，53 条测试全过。');
+  await evidenceCase.handler({ agent: evidenceCase.agent, turn: 1 });
+  check('review 无证据宣称验证会 steer', evidenceCase.steers.length === 1);
+}
 
 // ---- 汇总 ----
 if (failures.length === 0) {
