@@ -83,7 +83,7 @@ git clone https://github.com/NJjojoj/dsh-ai-assistant.git
 攒两周数据后用一行命令看汇总（按 key 出命中次数、按 mode 出分布）：
 
 ```bash
-node -e "import('./src/metrics.js').then(m=>console.log(m.summarize(require('fs').readFileSync(process.env.HOME+'/.dsh/metrics/ai-assistant.jsonl','utf8'))))"
+node -e "import('./src/metrics.js').then(m=>{const fs=require('fs');const os=require('os');console.log(m.summarize(fs.readFileSync(os.homedir()+'/.dsh/metrics/ai-assistant.jsonl','utf8')))})"
 ```
 
 判读标准：某个 key 的命中大多是误报（看 snippet 原文）就先在 patch 层关掉对应 `checkDx` 或加 `allowPatterns`；整体误报率 <2% 再考虑切 `enforce`。

@@ -41,14 +41,17 @@ export function flattenSnippet(text) {
  * @param entry.steered - 本条是否触发了 steer。
  * @returns JSON 字符串；entry 无法序列化时返回 null（调用方跳过）。
  */
-export function hitLine({ time, mode, turn, hits, snippet, toolCount, steered }) {
+export function hitLine(entry) {
+  // 整体不是对象时直接 null：调用方（sink）按「丢一条指标」处理，不抛错。
+  if (entry === null || typeof entry !== 'object') return null;
+  const { time, mode, turn, hits, snippet, toolCount, steered } = entry;
   try {
     const list = Array.isArray(hits)
       ? hits.filter((hit) => hit && typeof hit === 'object')
       : [];
     return JSON.stringify({
       time: typeof time === 'string' ? time : new Date().toISOString(),
-      mode,
+      mode: mode ?? 'unknown',
       turn: Number.isFinite(turn) ? turn : null,
       keys: list.map((hit) => hit?.key).filter(Boolean),
       labels: list.map((hit) => hit?.label).filter(Boolean),
@@ -59,7 +62,7 @@ export function hitLine({ time, mode, turn, hits, snippet, toolCount, steered })
   } catch {
     return null;
   }
- }
+}
 
 /**
  * 汇总 JSONL 行：按 key 出命中次数、按 mode 出分布。

@@ -409,6 +409,8 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
   check('metrics 长片段截断', hitLine({ snippet: 'x'.repeat(400) }).length < 400);
   check('metrics 缺 time 自动补', JSON.parse(hitLine({ snippet: 'a' })).time.length > 0);
   check('metrics 坏输入返回 null', hitLine({ hits: [{ get key() { throw new Error('x'); } }] }) === null);
+  check('metrics 非对象入参返回 null', hitLine(null) === null && hitLine('x') === null && hitLine(42) === null);
+  check('metrics 空对象也能出合法行', (() => { try { JSON.parse(hitLine({})); return true; } catch { return false; } })());
 
   const jsonl = [
     hitLine({ mode: 'warn', turn: 1, hits: [{ key: 'd5' }], snippet: 'a', steered: false }),

@@ -88,10 +88,14 @@ export const Config = z.object({
  */
 export function createMetricsSink(path) {
   if (typeof path !== 'string' || path.length === 0) return () => {};
+  // 目录只需建一次：缓存 mkdir 的 Promise，后续命中直接等同一个句柄。
+  const ready = mkdir(dirname(path), { recursive: true }).catch(() => {
+    throw new Error(`ai-assistant metrics: cannot create ${dirname(path)}`);
+  });
   return (entry) => {
     const line = hitLine(entry);
     if (line === null) return;
-    void mkdir(dirname(path), { recursive: true })
+    void ready
       .then(() => appendFile(path, `${line}\n`, 'utf8'))
       .catch(() => {
         // 落盘失败只丢这一条指标，不抛出。
