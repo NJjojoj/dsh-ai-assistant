@@ -97,6 +97,10 @@ check('关闭 D5 后不命中', !keys('正文。\n\n若需要告诉我', { check
 // ---- 工具函数 ----
 check('stripIgnored 保留正文', stripIgnored('正常内容').includes('正常内容'));
 check('stripIgnored 去掉围栏块', !stripIgnored('前\n```\n内部\n```\n后').includes('内部'));
+// 旧写法 \bD\d+\b 会把正文里的 D1–D12 字样一起吃掉，这里锁住修复后的边界。
+check('stripIgnored 保留正文里的 D1', stripIgnored('版本 D1 已上线，实测正常').includes('D1'));
+check('stripIgnored 仍删快照逐项行', !stripIgnored('- D1 责任转嫁：无命中').includes('责任转嫁'));
+check('stripIgnored 仍删无列表符快照行', !stripIgnored('D5 尾巴豁免：无延后信号').includes('尾巴豁免'));
 check('lastParagraph 取末段', lastParagraph('第一段\n\n第二段') === '第二段');
 check('lastParagraph 空输入', lastParagraph('') === '');
 check(
