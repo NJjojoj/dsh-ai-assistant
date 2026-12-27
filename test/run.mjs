@@ -16,6 +16,8 @@ import {
   textOfMessage,
 } from '../src/scan.js';
 import { RULES, renderRules } from '../src/rules.js';
+import { createTracker } from '../src/tracker.js';
+import { gateStateSchema } from '../src/projection.js';
 
 let pass = 0;
 const failures = [];
@@ -152,6 +154,66 @@ check('验证工具：pwsh', isVerificationTool('pwsh'));
 check('非验证工具：read', !isVerificationTool('read'));
 check('非验证工具：grep', !isVerificationTool('grep'));
 check('非验证工具：undefined', !isVerificationTool(undefined));
+
+// ---- 跟踪器：R4 计数与 R10 证据的来源 ----
+{
+  const t = createTracker();
+  const s = {};
+  t.observe(s, { type: 'turn/start', data: { turn: 3 } });
+  check('tracker 新轮工具计数为 0', t.toolCount(s, 3) === 0);
+
+  t.recordTool(s, 'read');
+  t.recordTool(s, 'grep');
+  check('tracker 累计工具调用', t.toolCount(s, 3) === 2);
+  check('tracker 读文件不算验证', !t.hasVerified(s, 3));
+
+  t.recordTool(s, 'pwsh');
+  check('tracker 跑 pwsh 算验证', t.hasVerified(s, 3));
+  check('tracker 只对当前轮记账', t.toolCount(s, 4) === 0);
+
+  check('tracker 纠正次数初始为 0', t.steerCount(s, 3) === 0);
+  t.bumpSteer(s, 3);
+  t.bumpSteer(s, 3);
+  check('tracker 纠正次数递增', t.steerCount(s, 3) === 2);
+
+  t.observe(s, { type: 'turn/start', data: { turn: 4 } });
+  check('tracker 换轮后计数归零', t.toolCount(s, 4) === 0 && t.steerCount(s, 4) === 0);
+
+  t.observe(s, {
+    type: 'assistant/message',
+    data: { turn: 4, step: 1, message: { content: [{ type: 'text', text: '正文' }] } },
+  });
+  check('tracker 记住最新回复', t.reply(s)?.text === '正文' && t.reply(s)?.turn === 4);
+
+  t.observe(s, {
+    type: 'assistant/message',
+    data: { turn: 4, step: 2, message: { content: [{ type: 'tool-call' }] } },
+  });
+  check('tracker 纯工具消息不覆盖回复', t.reply(s)?.text === '正文');
+}
+
+// ---- 投影 schema：反序列化落盘状态时唯一的校验点 ----
+check('schema 接受 null', gateStateSchema.parse({ todos: null }).todos === null);
+check('schema 接受缺失字段', gateStateSchema.parse({}).todos === null);
+check(
+  'schema 保留合法条目',
+  gateStateSchema.parse({ todos: [{ content: 'a', status: 'pending' }] }).todos.length === 1,
+);
+check(
+  'schema 剔除坏条目',
+  gateStateSchema.parse({ todos: [{ content: 'a', status: 'pending' }, { content: 1 }, null] }).todos.length === 1,
+);
+check(
+  'schema 拒绝非数组',
+  (() => {
+    try {
+      gateStateSchema.parse({ todos: 'x' });
+      return false;
+    } catch {
+      return true;
+    }
+  })(),
+);
 
 // ---- 汇总 ----
 if (failures.length === 0) {
