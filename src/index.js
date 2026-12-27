@@ -38,6 +38,7 @@ import { hitLine } from './metrics.js';
 import { registerProjection } from './projection.js';
 import { correctionText, installReview } from './review.js';
 import { renderRules } from './rules.js';
+import { makeVerificationPredicate } from './scan.js';
 import { createTracker, installToolTracker } from './tracker.js';
 
 /** Stable Loader identity. */
@@ -70,6 +71,10 @@ export const Config = z.object({
   checkEvidence: z.boolean().default(true).description('R10 无证据宣称验证'),
   progressToolThreshold: z.number().default(5).description('R4 判据：本轮工具调用达到几次才算多步任务'),
   allowPatterns: z.array(z.string()).default([]).description('追加的正则放行模式'),
+  verificationTools: z
+    .array(z.string())
+    .default([])
+    .description('追加的验证工具名（如 cua_run_code）；验证命令证据（R10）认这些工具'),
   metrics: z.boolean().default(true).description('命中记录写入 JSONL，供 warn 阶段攒误报率数据'),
   metricsPath: z
     .string()
@@ -145,7 +150,12 @@ export function apply(ctx, config) {
   // 这条永远注册，与 mode 无关：warn 模式也要能把数据攒起来供日志判断。
   // 注册在第 3 层之前，这样它的 await next() 才包含 gate 的最终决策——
   // 被 deny 的调用没有真正执行，不计入 R4 的调用次数。
-  ctx.effect(() => installToolTracker(ctx, tracker));
+  // 验证谓词 = 基础清单 + 用户追加的 verificationTools。
+  ctx.effect(() =>
+    installToolTracker(ctx, tracker, {
+      isVerification: makeVerificationPredicate(config.verificationTools ?? []),
+    }),
+  );
 
   // ---- 第 2 层：轮次将关时复查 ----
   ctx.effect(() =>

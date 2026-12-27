@@ -20,6 +20,7 @@ import { createTracker, installToolTracker } from '../src/tracker.js';
 import { gateStateSchema } from '../src/projection.js';
 import { clampInteger, normalizeMode } from '../src/config.js';
 import { flattenSnippet, hitLine, summarize } from '../src/metrics.js';
+import { makeVerificationPredicate } from '../src/scan.js';
 import { installGate } from '../src/gate.js';
 import { correctionText, installReview } from '../src/review.js';
 
@@ -183,6 +184,22 @@ check('验证工具：pwsh', isVerificationTool('pwsh'));
 check('非验证工具：read', !isVerificationTool('read'));
 check('非验证工具：grep', !isVerificationTool('grep'));
 check('非验证工具：undefined', !isVerificationTool(undefined));
+
+// ---- 追加验证工具清单（R10 对用户环境特有工具的适配）----
+{
+  const predicate = makeVerificationPredicate(['cua_run_code', 'lsp_diagnostics']);
+  check('追加清单：cua_run_code 算验证', predicate('cua_run_code'));
+  check('追加清单：基础清单仍有效', predicate('pwsh'));
+  check('追加清单：read 仍不算', !predicate('read'));
+  check('追加清单：坏元素忽略', makeVerificationPredicate([1, null, 'x'])('x'));
+  check('追加清单：非数组入参', makeVerificationPredicate('nope')('read') === false);
+}
+
+// ---- 英文检测模式 ----
+check('英文 D1：I need you to', keys('I need you to send me the file first.').includes('d1'));
+check('英文 D1：waiting for you', keys('The result is ready, waiting for you.').includes('d1'));
+check('英文 D3：let me know if', keys('The check is done. Let me know if you want the raw log.').includes('d3'));
+check('英文不误报：正常汇报', keys('All 11 models are verified and working.').length === 0);
 
 // ---- 跟踪器：R4 计数与 R10 证据的来源 ----
 {
@@ -476,6 +493,66 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
   const s2 = {};
   boomCtx.handlers['agent/turn-stopping']({ agent: { session: s2, steer: () => {} }, turn: 1 });
   check('sink 抛错不阻断复查', boomCtx.logs.length >= 0);
+}
+
+// ---- 盲区兜底：turn/start 缺失时 assistant/message 回填轮号 ----
+{
+  const t = createTracker();
+  const s = {};
+  // 不发 turn/start，直接来 assistant/message。
+  t.observe(s, {
+    type: 'assistant/message',
+    data: { turn: 9, step: 1, message: { content: [{ type: 'text', text: '正文' }] } },
+  });
+  t.recordTool(s, 'read');
+  t.recordTool(s, 'grep');
+  t.recordTool(s, 'pwsh');
+  check('回填后 R4 计数可用', t.toolCount(s, 9) === 3);
+  check('回填后 R10 证据可用', t.hasVerified(s, 9));
+
+  // 未知桶在回填时必须整体滚入新轮号，而不是留在原地永远查不到。
+  const t3 = createTracker();
+  const s3 = {};
+  t3.recordTool(s3, 'read');
+  t3.recordTool(s3, 'pwsh');
+  t3.observe(s3, {
+    type: 'assistant/message',
+    data: { turn: 2, step: 1, message: { content: [{ type: 'text', text: '正文' }] } },
+  });
+  t3.recordTool(s3, 'grep');
+  check('未知桶滚入回填轮号（R4）', t3.toolCount(s3, 2) === 3);
+  check('未知桶滚入回填轮号（R10）', t3.hasVerified(s3, 2));
+  check('滚入后未知桶清空', t3.toolCount(s3, 1) === 0);
+}
+
+// ---- 盲区兜底：连轮号都拿不到时落「未知桶」，不整轮失明 ----
+{
+  const t = createTracker();
+  const s = {};
+  t.recordTool(s, 'read');
+  t.recordTool(s, 'pwsh');
+  check('未知轮计数入桶', t.toolCount(s, 1) === 2);
+  check('未知轮验证证据入桶', t.hasVerified(s, 1));
+
+  // 正常会话不受未知桶影响。
+  const t2 = createTracker();
+  const s2 = {};
+  t2.observe(s2, { type: 'turn/start', data: { turn: 1 } });
+  t2.recordTool(s2, 'read');
+  check('正常轮不吃未知桶', t2.toolCount(s2, 1) === 1 && t2.toolCount(s2, 2) === 0);
+  check('正常轮 R10 走正常判定', !t2.hasVerified(s2, 1));
+}
+
+// ---- 验证谓词注入：installToolTracker 尊重追加清单 ----
+{
+  const t = createTracker();
+  const s = {};
+  t.observe(s, { type: 'turn/start', data: { turn: 1 } });
+  const ctx = fakeCtx();
+  installToolTracker(ctx, t, { isVerification: makeVerificationPredicate(['cua_run_code']) });
+  const allow = async () => ({ kind: 'allow' });
+  await ctx.handlers['tools/pre-execute']({ name: 'cua_run_code', agent: { session: s } }, allow);
+  check('注入谓词后 cua_run_code 算验证证据', t.hasVerified(s, 1));
 }
 
 // ---- 汇总 ----

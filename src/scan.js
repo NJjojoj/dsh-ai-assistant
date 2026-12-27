@@ -26,6 +26,10 @@ export const DETECTORS = [
       /请你确认/,
       /等你(?:告诉|确认)/,
       /你把.{0,16}(?:发|给|贴|告诉)我/,
+      // 英文常见说法（保守收录，宁漏勿滥）。
+      /I need you to/i,
+      /waiting (?:on|for) you/i,
+      /please confirm/i,
     ],
   },
   {
@@ -41,6 +45,8 @@ export const DETECTORS = [
       /这步看你/,
       /要不要我.{0,20}你定/,
       /留给(?:你|后续)/,
+      // 英文：把已判明的步骤包装成「你想好了再叫我」。
+      /let me know if/i,
     ],
   },
   {
@@ -235,12 +241,25 @@ export function claimsVerified(body) {
 /**
  * 判断一次工具调用是否算「验证动作」。
  *
- * 只认能真正跑命令的工具；读文件、搜索不算验证。
+ * 只认能真正跑命令的工具；读文件、搜索不算验证。基础清单写死在这里，用户
+ * 环境特有的验证工具（如 `cua_run_code`）通过配置里的 `verificationTools`
+ * 追加——由 `index.js` 合成谓词传入，本函数保持零依赖可离线测。
  *
  * @param toolName - 工具名。
  * @returns 是否属于验证动作。
  */
 export function isVerificationTool(toolName) {
   return toolName === 'bash' || toolName === 'pwsh' || toolName === 'terminal' || toolName === 'run_code';
+}
+
+/**
+ * 合成一个验证工具谓词：基础清单 + 用户追加清单。
+ *
+ * @param extraTools - 追加的工具名数组（配置 `verificationTools`）。
+ * @returns (toolName) => boolean。
+ */
+export function makeVerificationPredicate(extraTools = []) {
+  const extra = new Set((Array.isArray(extraTools) ? extraTools : []).filter((name) => typeof name === 'string'));
+  return (toolName) => isVerificationTool(toolName) || extra.has(toolName);
 }
 

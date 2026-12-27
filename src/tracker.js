@@ -31,6 +31,10 @@ export function createTracker() {
   const calls = new WeakMap();
   /** session → { turn, count }，当前轮已纠正次数。 */
   const steers = new WeakMap();
+  /** session → count，轮号未知时的工具调用桶（见 recordTool）。 */
+  const unknownCalls = new WeakMap();
+  /** session → true，轮号未知时跑过验证命令（见 recordTool）。 */
+  const unknownVerified = new WeakSet();
 
   return {
     /**
@@ -51,6 +55,27 @@ export function createTracker() {
       if (event.type !== 'assistant/message') return;
 
       const data = event.data ?? {};
+      // 兜底：有些轮次没发 turn/start（比如会话恢复后接续的轮次）。assistant
+      // 消息自带轮号，用它回填，否则这一轮的 R4 计数与 R10 证据会全盲。
+      // 回填的同时把「未知桶」滚入这个轮号——桶里的计数发生在回填之前，
+      // 全都属于这条消息揭示的轮次，滚过去才算得上完整。
+      if (typeof data.turn === 'number' && turns.get(session) !== data.turn) {
+        turns.set(session, data.turn);
+        const carry = unknownCalls.get(session);
+        if (carry !== undefined) {
+          unknownCalls.delete(session);
+          calls.set(session, { turn: data.turn, count: carry });
+        }
+        if (unknownVerified.has(session)) {
+          unknownVerified.delete(session);
+          let set = verified.get(session);
+          if (set === undefined) {
+            set = new Set();
+            verified.set(session, set);
+          }
+          set.add(data.turn);
+        }
+      }
       const text = textOfMessage(data.message);
       // 纯工具调用的消息没有文本块，不覆盖上一条有内容的回复。
       if (text.length === 0) return;
@@ -62,18 +87,31 @@ export function createTracker() {
      *
      * 同时服务两个判据：R4 数调用次数，R10 判断本轮有没有真跑过验证命令。
      *
+     * 若该轮连 turn 号都拿不到（turn/start 与 assistant/message 都没发过），
+     * 计数落入「未知轮」桶：`toolCount` / `hasVerified` 在查不到轮号记录时会
+     * 读取这个桶，避免整轮盲区。正常会话不会走到这个分支。
+     *
      * @param session - 会话对象。
      * @param toolName - 工具名。
+     * @param isVerification - 判断是否验证工具的谓词；缺省用 scan.js 的基础清单。
      */
-    recordTool(session, toolName) {
+    recordTool(session, toolName, isVerification = isVerificationTool) {
       const turn = turns.get(session);
-      if (typeof turn !== 'number') return;
+
+      if (typeof turn !== 'number') {
+        unknownCalls.set(session, (unknownCalls.get(session) ?? 0) + 1);
+        if (typeof isVerification === 'function' ? isVerification(toolName) : isVerificationTool(toolName)) {
+          unknownVerified.add(session);
+        }
+        return;
+      }
 
       const record = calls.get(session);
       if (record !== undefined && record.turn === turn) record.count += 1;
       else calls.set(session, { turn, count: 1 });
 
-      if (!isVerificationTool(toolName)) return;
+      const verdict = typeof isVerification === 'function' ? isVerification(toolName) : isVerificationTool(toolName);
+      if (!verdict) return;
       let set = verified.get(session);
       if (set === undefined) {
         set = new Set();
@@ -100,6 +138,8 @@ export function createTracker() {
      * @returns 是否跑过。
      */
     hasVerified(session, turn) {
+      // 轮号全程未知时退回「未知桶」：只要它跑过验证命令就放行 R10。
+      if (turns.get(session) === undefined) return unknownVerified.has(session);
       const set = verified.get(session);
       return set !== undefined && set.has(turn);
     },
@@ -107,11 +147,14 @@ export function createTracker() {
     /**
      * 该轮的工具调用次数。
      *
+     * 轮号全程未知时读「未知桶」的累计值（见 recordTool）。
+     *
      * @param session - 会话对象。
      * @param turn - 轮号。
      * @returns 次数，无记录时为 0。
      */
     toolCount(session, turn) {
+      if (turns.get(session) === undefined) return unknownCalls.get(session) ?? 0;
       const record = calls.get(session);
       return record !== undefined && record.turn === turn ? record.count : 0;
     },
@@ -153,14 +196,18 @@ export function createTracker() {
  *
  * @param ctx - 插件上下文。
  * @param tracker - 跟踪器实例。
+ * @param options - 可选项。
+ * @param options.isVerification - 验证工具谓词；缺省用 scan.js 的基础清单。
  * @returns disposer。
  */
-export function installToolTracker(ctx, tracker) {
+export function installToolTracker(ctx, tracker, { isVerification } = {}) {
   return ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = await next();
     const blocked = decision?.kind === 'deny' || decision?.kind === 'cancel';
     const session = exec.agent?.session;
-    if (!blocked && session !== undefined) tracker.recordTool(session, exec?.name);
+    if (!blocked && session !== undefined) {
+      tracker.recordTool(session, exec?.name, isVerification);
+    }
     return decision;
   });
 }
