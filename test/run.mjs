@@ -509,6 +509,20 @@ check('clampInteger 非数字用兜底', clampInteger('3', 5, 1) === 5);
   t.recordTool(s, 'pwsh');
   check('回填后 R4 计数可用', t.toolCount(s, 9) === 3);
   check('回填后 R10 证据可用', t.hasVerified(s, 9));
+
+  // 未知桶在回填时必须整体滚入新轮号，而不是留在原地永远查不到。
+  const t3 = createTracker();
+  const s3 = {};
+  t3.recordTool(s3, 'read');
+  t3.recordTool(s3, 'pwsh');
+  t3.observe(s3, {
+    type: 'assistant/message',
+    data: { turn: 2, step: 1, message: { content: [{ type: 'text', text: '正文' }] } },
+  });
+  t3.recordTool(s3, 'grep');
+  check('未知桶滚入回填轮号（R4）', t3.toolCount(s3, 2) === 3);
+  check('未知桶滚入回填轮号（R10）', t3.hasVerified(s3, 2));
+  check('滚入后未知桶清空', t3.toolCount(s3, 1) === 0);
 }
 
 // ---- 盲区兜底：连轮号都拿不到时落「未知桶」，不整轮失明 ----

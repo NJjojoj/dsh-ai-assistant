@@ -57,8 +57,24 @@ export function createTracker() {
       const data = event.data ?? {};
       // 兜底：有些轮次没发 turn/start（比如会话恢复后接续的轮次）。assistant
       // 消息自带轮号，用它回填，否则这一轮的 R4 计数与 R10 证据会全盲。
+      // 回填的同时把「未知桶」滚入这个轮号——桶里的计数发生在回填之前，
+      // 全都属于这条消息揭示的轮次，滚过去才算得上完整。
       if (typeof data.turn === 'number' && turns.get(session) !== data.turn) {
         turns.set(session, data.turn);
+        const carry = unknownCalls.get(session);
+        if (carry !== undefined) {
+          unknownCalls.delete(session);
+          calls.set(session, { turn: data.turn, count: carry });
+        }
+        if (unknownVerified.has(session)) {
+          unknownVerified.delete(session);
+          let set = verified.get(session);
+          if (set === undefined) {
+            set = new Set();
+            verified.set(session, set);
+          }
+          set.add(data.turn);
+        }
       }
       const text = textOfMessage(data.message);
       // 纯工具调用的消息没有文本块，不覆盖上一条有内容的回复。
