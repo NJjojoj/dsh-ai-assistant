@@ -42,11 +42,17 @@ DeepSeek Harness 的**交付前自检闸门**。
 ## 安装
 
 ```bash
-# 从本地目录安装
-dsh plugin install ./dsh-ai-assistant
+git clone https://github.com/NJjojoj/dsh-ai-assistant.git
 ```
 
-或在 **插件** 页面点 **添加插件**，选这个目录。
+然后在 DSH 里把这个目录装成 bundle：
+
+- **插件** 页面 → **添加插件** → 选克隆下来的目录
+- 或用 `plugin_manager` 的 `install_bundle`，`target` 传该目录的绝对路径
+
+装完即生效，插件行会出现在 **插件** 页。
+
+> 需要 DSH `0.3.0-rc.3` 或更高（见 `engines.dsh`）。
 
 ## 配置
 
